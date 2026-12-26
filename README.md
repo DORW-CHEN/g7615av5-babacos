@@ -89,6 +89,7 @@ f471846a83f85ef68525edd88a48f30ee15c33f5eb22a39bb38c1e0a4ba227cd  ...-squashfs-s
 ## 说明
 
 - 版本标签：`v8-BaBacOS-6.0.3`（即本文档对应的验收版本）。
-- 固件二进制已随仓库提供：`firmware/v8/`（sysupgrade bin 31,703,313 B、initramfs itb 29,389,760 B、manifest、SHA256SUMS），刷前务必校验。
+- **Release 下载**：<https://github.com/DORW-CHEN/g7615av5-babacos/releases/tag/v8-BaBacOS-6.0.3> —— 含 sysupgrade bin（31,703,313 B）、initramfs itb（29,389,760 B）、manifest、`SHA256SUMS.txt`、`flash-g7615av5.sh`、`backup-g7615av5.sh`，六项资产的 sha256 均由 GitHub 服务端复算并与本地一致。
+- 固件同时也放在仓库 `firmware/v8/` 内（便于直接 clone 取用），刷前务必校验。
 - 上游：`FerroOS`（OpenWrt 6.0.3 基线）与 `Heroicus/ZWRT-G100S-17N3`；本仓库只记录**本机型**的适配、修复与刷机方法。
 - 刷机有变砖风险，一切写入操作请先备份 `u-boot` / `parameter tags` / `wlan` 三个分区（设备唯一数据，见 `docs/09`），并保留 TFTP + 串口救砖能力。
