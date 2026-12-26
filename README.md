@@ -31,8 +31,13 @@ docs/
   04-刷机失败复盘.md          两次刷挂的时间线、串口证据与根因推导
   05-源码改动清单.md          所有改动文件、改法、为什么
   06-构建说明.md              编译环境、命令、产物校验
+  07-刷机全过程时间线.md      从 5.0.10 到 v8 的七个阶段，哪一步引入了什么问题
+  08-串口与TFTP环境搭建.md    COM3/网口/TFTP/HTTP/setsid/u-boot 1 秒窗口
+  09-备份与救砖.md            分区表、备份命令、三级救援
+  10-排障速查表.md            现象 → 含义 → 处理，全部来自真机日志
 scripts/
   flash-g7615av5.sh           ★ initramfs 内一键刷机脚本（校验 → 写 kernel → 重建 UBI → 回读比对）
+  backup-g7615av5.sh          刷机前备份 mtd0..mtd5（可选 ubi），带 sha256 与大小核对
   pc/ub_prompt.ps1            抢 u-boot 提示符（1 秒窗口）
   pc/ub_cmd.ps1               串口注入单条命令并抓回显
   pc/ttl_capture.ps1          串口被动抓取（可注入命令）
@@ -40,6 +45,8 @@ scripts/
 patches/
   upgrade-nand-kernel-write.patch   nand.sh：去掉 flash_erase -j、nandwrite 加 -p、写后回读校验+重试
   94-g7615av5-defaults              板级 uci-defaults：首启自动开双频 WiFi + FTTR 主单元
+  800-mfd-zx279201-native-gpon-us.patch  驱动：mini-OLT SerDes 1.244G native（48 寄存器 profile）
+firmware/v8/                  ★ 本次实测固件（sysupgrade bin / initramfs itb / manifest / SHA256SUMS）
 SHA256SUMS.txt                本次实测固件产物的校验值
 ```
 
@@ -82,6 +89,6 @@ f471846a83f85ef68525edd88a48f30ee15c33f5eb22a39bb38c1e0a4ba227cd  ...-squashfs-s
 ## 说明
 
 - 版本标签：`v8-BaBacOS-6.0.3`（即本文档对应的验收版本）。
-- 固件二进制体积较大（31MB / 29MB），不随仓库分发（本网络环境屏蔽了 Release 资产上传端点），按 `docs/06` 自行编译，或从本地产物目录 `G7615AV5-FerroOS自编固件/v8-BaBacOS-6.0.3-oneshot/` 取用，并用 `SHA256SUMS.txt` 校验。
+- 固件二进制已随仓库提供：`firmware/v8/`（sysupgrade bin 31,703,313 B、initramfs itb 29,389,760 B、manifest、SHA256SUMS），刷前务必校验。
 - 上游：`FerroOS`（OpenWrt 6.0.3 基线）与 `Heroicus/ZWRT-G100S-17N3`；本仓库只记录**本机型**的适配、修复与刷机方法。
-- 刷机有变砖风险，一切写入操作请先备份 `u-boot` / `parameter tags` / `wlan` 三个分区（设备唯一数据），并保留 TFTP + 串口救砖能力。
+- 刷机有变砖风险，一切写入操作请先备份 `u-boot` / `parameter tags` / `wlan` 三个分区（设备唯一数据，见 `docs/09`），并保留 TFTP + 串口救砖能力。

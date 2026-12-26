@@ -1,0 +1,129 @@
+From: ZWRT <dev@zwrt.local>
+Subject: [PATCH] mfd: zx279201: full 1.244G native GPON US profile for chips
+ whose id does not read 0x201d
+
+The companion mini-OLT SerDes was always started with the 2.488G GPON-SYM
+profile, then patched with three registers when "native" was requested. On a
+G7615AV5 whose chip id reads 0xffffffff the PLL does lock, but the upstream
+burst is sampled twice per bit: every PLOAMu fails CRC (ploam_crc_ok stays 0)
+and no slave ONU ever leaves O3.
+
+Use the OEM plat_132.ko mode_gpon_cfg_201() table of the G7615V2 (G100L) as a
+whole instead: 51 writes, 0x06004c BIT25 set (1.244G native), no
+0x060114..0x060130. Selecting a whole table also keeps the PLL dividers
+consistent, which the 3-register delta on top of the 2.488G profile did not.
+
+The rate default is flipped to native on every entry path: probe, fttr_ctrl
+enable=1 and miniolt_power=1 (what /etc/init.d/zte-fttrd writes). enable=gpon-sym
+and miniolt_power=gpon-sym still request the 2.488G profile explicitly.
+---
+
+--- a/drivers/mfd/zx279201.c	2026-12-26 21:22:53.303903135 +0800
++++ b/drivers/mfd/zx279201.c	2026-12-26 21:22:53.306851009 +0800
+@@ -214,7 +214,7 @@
+ static unsigned int zx201_laser_lease_expiries;
+ static void zx201_laser_lease_expire(struct work_struct *work);
+ static DECLARE_DELAYED_WORK(zx201_laser_lease_work, zx201_laser_lease_expire);
+-static bool zx201_pon_serdes_gpon_sym = true;
++static bool zx201_pon_serdes_gpon_sym = false;	/* G7615AV5: 1.244G native */
+ static bool zx201_miniolt_dt_present;
+ static bool zx201_fttr_ctrl_active;
+ static bool zx201_laser_allowed;
+@@ -577,13 +577,37 @@
+ };
+ 
+ /*
+- * OEM plat_132.ko mode_gpon_cfg_201 (ChipType_201 == 0x201d): 3-register delta
+- * from 2.488G GPON-SYM (zx201_pon_gpon_profile) to standard 1.244G US GPON RX CDR.
++ * OEM plat_132.ko mode_gpon_cfg_201() of the G7615V2 (G100L), full 1.244G
++ * native profile for chips whose id does not read 0x201d (ours reads
++ * 0xffffffff). Receives the upstream burst at 1.244G: 0x06004c BIT25 set.
++ * Written as a whole table, never as a delta on top of the 2.488G profile.
+  */
+-static const struct reg_sequence zx201_pon_gpon_1250m_overrides[] = {
+-	{ 0x060048, 0x071ceb2a },
+-	{ 0x06004c, 0x62002200 },
+-	{ 0x0600c0, 0x0091e048 },
++static const struct reg_sequence zx201_pon_gpon_profile_v2[] = {
++	{ 0x060000, 0xe0000004 }, { 0x060004, 0x50a840a1 },
++	{ 0x060008, 0x013e860f }, { 0x06000c, 0x06c0c253 },
++	{ 0x060010, 0x00000048 }, { 0x060014, 0x1f006103 },
++	{ 0x060018, 0x007f8000 }, { 0x06001c, 0x00230420 },
++	{ 0x060020, 0x80000100 }, { 0x060024, 0x00030000 },
++	{ 0x060028, 0x0c633830 }, { 0x06002c, 0x00000007 },
++	{ 0x060030, 0x00000020 }, { 0x060034, 0x0d99e000 },
++	{ 0x060038, 0x00000008 }, { 0x06003c, 0x00ff0000 },
++	{ 0x060040, 0x05a8d100 }, { 0x060044, 0x00000200 },
++	{ 0x060048, 0x0704eb2a }, { 0x06004c, 0x62002200 },
++	{ 0x060050, 0x34000003 }, { ZX201_PON_CTRL, 0x00000100 },
++	{ 0x060058, 0x00000080 }, { 0x06005c, 0x00000000 },
++	{ 0x060060, 0x200554a8 }, { 0x060064, 0x63f48091 },
++	{ 0x060068, 0x01000000 }, { 0x06006c, 0x10cb3b00 },
++	{ 0x060070, 0xa9004000 }, { 0x060074, 0x10670002 },
++	{ 0x060078, 0x000000da }, { 0x06007c, 0xf20000c8 },
++	{ 0x060080, 0x103f103f }, { 0x060084, 0x01000200 },
++	{ 0x060088, 0x00020001 }, { 0x06008c, 0x10000000 },
++	{ 0x060090, 0x0000201c }, { 0x060094, 0x00000100 },
++	{ 0x060098, 0x000000ff }, { 0x06009c, 0xf0f0f000 },
++	{ 0x0600a0, 0xf0f0f0f0 }, { 0x0600a4, 0x07f0f0f0 },
++	{ 0x0600a8, 0x32000818 }, { 0x0600ac, 0x40002000 },
++	{ 0x0600b0, 0x0000000c }, { 0x0600b4, 0x01000000 },
++	{ 0x0600b8, 0x00000080 }, { 0x0600bc, 0x00010000 },
++	{ 0x0600c0, 0x00b0e848 },
+ };
+ 
+ /* The CPU-facing 10GBASE-R UNI profile occupies consecutive APB words. */
+@@ -1513,12 +1537,12 @@
+ 		ret = zx201_init_fttr_gpios_locked(map);
+ 	if (ret)
+ 		return ret;
+-	ret = regmap_multi_reg_write(map, zx201_pon_gpon_profile,
+-				     ARRAY_SIZE(zx201_pon_gpon_profile));
+-	if (!ret && !gpon_sym)
+-		ret = regmap_multi_reg_write(
+-			map, zx201_pon_gpon_1250m_overrides,
+-			ARRAY_SIZE(zx201_pon_gpon_1250m_overrides));
++	if (gpon_sym)
++		ret = regmap_multi_reg_write(map, zx201_pon_gpon_profile,
++					     ARRAY_SIZE(zx201_pon_gpon_profile));
++	else
++		ret = regmap_multi_reg_write(map, zx201_pon_gpon_profile_v2,
++					     ARRAY_SIZE(zx201_pon_gpon_profile_v2));
+ 	if (ret)
+ 		return ret;
+ 	ret = regmap_set_bits(map, ZX201_PON_CTRL, ZX201_PON_ENABLE);
+@@ -1715,7 +1739,7 @@
+ 		bool gpon_sym = !strcmp(s, "enable=gpon") ? false :
+ 				!strcmp(s, "enable=gpon-sym") ? true :
+ 				(zx201_pon_serdes_enabled ?
+-				 zx201_pon_serdes_gpon_sym : true);
++				 zx201_pon_serdes_gpon_sym : false);
+ 
+ 		ret = zx201_pon_power_on_locked(dev, map, gpon_sym);
+ 		if (!ret)
+@@ -1777,7 +1801,7 @@
+ 	char cmd[16];
+ 	char *s;
+ 	bool enable = false;
+-	bool gpon_sym = true;
++	bool gpon_sym = false;	/* miniolt_power=1 means 1.244G native here */
+ 	int ret;
+ 
+ 	if (!capable(CAP_NET_ADMIN))
+@@ -3234,14 +3258,14 @@
+ 	mutex_lock(&zx201_miniolt_lock);
+ 	zx201_miniolt_dt_present = dt_miniolt;
+ 	zx201_pon_serdes_enabled = false;
+-	zx201_pon_serdes_gpon_sym = true;
++	zx201_pon_serdes_gpon_sym = false;
+ 	/* Hard laser-safety default on boot: force downstream 1490nm laser OFF. */
+ 	(void)zx201_assert_laser_off_locked(regmap);
+ 	zx201_fttr_ctrl_active = fttr_ctrl_en;
+ 	if (dt_miniolt)
+ 		zx201_pon_power_off_locked(&spi->dev, regmap);
+ 	if (en_serdes) {
+-		ret = zx201_pon_power_on_locked(&spi->dev, regmap, true);
++		ret = zx201_pon_power_on_locked(&spi->dev, regmap, false);
+ 		if (ret)
+ 			dev_warn(&spi->dev, "mini-OLT GPON SerDes setup failed: %d\n", ret);
+ 		else

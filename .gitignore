@@ -1,4 +1,4 @@
-*.bin
-*.itb
 *.tar
 *.tar.gz
+*.7z
+*.bak
