@@ -1,0 +1,86 @@
+# G7615AV5 · BaBacOS（OpenWrt 6.0.3 基线）自编固件与刷机实录
+
+中兴 **G7615AV5**（ZX279133 + ZX279201，FTTR 主光猫）上自编、自刷、自修 OpenWrt 系固件（品牌线 **BaBacOS**）的全过程记录：
+从上游源码合并、FTTR 下行光口（mini-OLT）打通、Web 入口 `/ferro/` → `/babacos/` 改名，到**连刷两次刷挂、两次从 initramfs 救回**，最后收敛出一套「一次刷机就成功」的固定流程。
+
+> 结论先行：这台机器的坑**全在写入侧**，跟镜像内容无关。两个必踩的坑：
+> ① `flash_erase -j` 会写坏 kernel 分区（cleanmarker 落数据区）；
+> ② 运行系统内 `sysupgrade` 必砖（先删 rootfs 卷，`rootfs_data` 删不掉，新卷建不出来）。
+> 正确姿势只有一个：**进 initramfs，用 `scripts/flash-g7615av5.sh` 整段重写**。
+
+---
+
+## 设备与目标
+
+| 项 | 值 |
+|---|---|
+| 机型 | ZTE G7615AV5，board `zte_g7615av5`，product_vid=104 |
+| 主控 | ZX279133（2×A53 @1000MHz，512MiB DDR3）+ ZX279201（mini-OLT / FTTR 下行） |
+| 无线 | MT7916（2.4G ch1 / 5G ch36，HE160） |
+| 存储 | SPI NAND，`mtd6 kernel` 16MiB @0x1700000，`mtd7 ubi` 217MiB @0x2700000，LEB 126,976 B |
+| 系统 | BaBacOS 25.12.6（OpenWrt 6.0.3 基线，`r0-ac4beb8`），内核 7.3.10 aarch64 |
+| 关键怪点 | ZX279201 的 `chip_id` 读作 `0xffffffff`（非标批次），mini-OLT SerDes 必须跑 **1.244G native**，不能按 A 版 0x201d 的 2.488G 过采样 |
+
+## 目录
+
+```
+docs/
+  01-一次刷机成功手册.md      ★ 主文档：7 条失败模式、刷前自检、唯一刷机路径、验收、救砖
+  02-FTTR下行修复记录.md      FTTR 下行光口（mini-OLT）从「永远不 O5」到两台从光猫在线的完整根因分析
+  03-Web入口改名记录.md       /ferro/ → /babacos/ 的全链路改名（含 Rust apid 静态服务硬编码）
+  04-刷机失败复盘.md          两次刷挂的时间线、串口证据与根因推导
+  05-源码改动清单.md          所有改动文件、改法、为什么
+  06-构建说明.md              编译环境、命令、产物校验
+scripts/
+  flash-g7615av5.sh           ★ initramfs 内一键刷机脚本（校验 → 写 kernel → 重建 UBI → 回读比对）
+  pc/ub_prompt.ps1            抢 u-boot 提示符（1 秒窗口）
+  pc/ub_cmd.ps1               串口注入单条命令并抓回显
+  pc/ttl_capture.ps1          串口被动抓取（可注入命令）
+  pc/tftpd.py                 PC 侧 TFTP 服务
+patches/
+  upgrade-nand-kernel-write.patch   nand.sh：去掉 flash_erase -j、nandwrite 加 -p、写后回读校验+重试
+  94-g7615av5-defaults              板级 uci-defaults：首启自动开双频 WiFi + FTTR 主单元
+SHA256SUMS.txt                本次实测固件产物的校验值
+```
+
+## 快速开始（下次刷机，4 步）
+
+1. PC 侧起 TFTP（放 `initramfs.itb`）与 HTTP（放 `*-sysupgrade.bin` 与 `flash-g7615av5.sh`）
+2. 设备断电上电，1 秒内连打回车进 u-boot：
+   ```
+   setenv serverip <PC-IP>
+   tftpboot 0x88000000 initramfs.itb
+   bootm 0x88000000
+   ```
+3. 进 initramfs 后一条命令：
+   ```sh
+   cd /tmp && wget -O flash.sh http://<PC-IP>:8080/flash-g7615av5.sh
+   setsid sh flash.sh http://<PC-IP>:8080/v8.bin <sha256> > /tmp/flash.log 2>&1 < /dev/null &
+   ```
+   脚本会做 board / FIT magic / UBI 容量校验，写 kernel 后**整段回读 sha256 比对**（失败重试 3 次），再重建 UBI，最后打印 `DONE`。
+4. 断电重启，按 `docs/01` 第五节 5 条验收。
+
+> 千万不要在跑起来的系统里 `sysupgrade`：本板必炸（见 `docs/04`）。
+
+## 本次实测结果（v8，干净刷 + 断上电首启，零手工配置）
+
+| 检查 | 结果 |
+|---|---|
+| 启动 | 无 `Wrong Image Format`；`mini-OLT GPON (1.244G US) SerDes PLL locked` @32.8s；`BaBacOS is ready!` |
+| 版本 | `BaBacOS-6.0.3` / 内核 `7.3.10` |
+| Web | `/babacos/` 200，`/` 302 → `/babacos/`，`/ferro/?a=1` 301 → `/babacos/?a=1` |
+| WiFi | 开箱即 `phy0-ap0` ch1/HE20、`phy1-ap0` ch36/HE160，SSID `OpenWrt` |
+| FTTR | `enabled=1 onu_mask=0x00000003 learned=6`，`FHTTC1DD1505`、`ZTEGD4D4E181` 均 O5 + OMCI 预配置 |
+
+产物校验（`SHA256SUMS.txt`）：
+
+```
+f471846a83f85ef68525edd88a48f30ee15c33f5eb22a39bb38c1e0a4ba227cd  ...-squashfs-sysupgrade.bin
+28860a5192c22608ecea7173eafedc4e6cdfc979f25bfbbb52dc9b8895266ad2  ...-initramfs.itb
+```
+
+## 说明
+
+- 固件二进制体积较大（31MB / 29MB），不随仓库分发，按 `docs/06` 自行编译，或从本地产物目录取用。
+- 上游：`FerroOS`（OpenWrt 6.0.3 基线）与 `Heroicus/ZWRT-G100S-17N3`；本仓库只记录**本机型**的适配、修复与刷机方法。
+- 刷机有变砖风险，一切写入操作请先备份 `u-boot` / `parameter tags` / `wlan` 三个分区（设备唯一数据），并保留 TFTP + 串口救砖能力。

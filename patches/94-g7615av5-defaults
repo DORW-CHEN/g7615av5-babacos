@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# First-boot defaults for ZTE G7615AV5 (ZX279133 + ZX279201, FTTR main unit).
+# uci-defaults run exactly once per freshly created rootfs_data, so this only
+# affects clean installs / sysupgrade without config, never a running system.
+board="$(cat /tmp/sysinfo/board_name 2>/dev/null)"
+case "$board" in
+	zte,g7615av5) ;;
+	*) exit 0 ;;
+esac
+
+# 1) Both radios up out of the box (config_generate leaves the AP ifaces down)
+uci -q set wireless.default_radio0.disabled='0'
+uci -q set wireless.default_radio1.disabled='0'
+uci -q commit wireless
+
+# 2) FTTR main unit on by default. Without zte-fttrd the mini-OLT SerDes is
+#    never powered in the 1.244G native profile and no downstream ONU can
+#    reach O5, which looks like "FTTR 下行坏了" on a clean flash.
+uci -q set zte_fttr.global.enabled='1'
+uci -q set zwrt-olt.main.enabled='1'
+uci -q commit zte_fttr
+uci -q commit zwrt-olt
+[ -x /etc/init.d/zte-fttrd ] && /etc/init.d/zte-fttrd enable
+
+exit 0

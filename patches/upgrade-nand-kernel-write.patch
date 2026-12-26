@@ -1,0 +1,39 @@
+--- package/base-files/files/lib/upgrade/nand.sh.verifyfix.bak	2026-12-26 22:48:17.295602657 +0800
++++ package/base-files/files/lib/upgrade/nand.sh	2026-12-26 22:48:17.295701254 +0800
+@@ -362,9 +362,33 @@
+ 	if [ "$kernel_length" ]; then
+ 		if [ "$kernel_mtd" ]; then
+ 			if [ "$jffs2_markers" = 1 ]; then
+-				flash_erase "/dev/mtd${kernel_mtd}" 0 0 || return 1
+-				$cmd < "$tar_file" | tar xOf - "$board_dir/kernel" | \
+-					nandwrite -p "/dev/mtd${kernel_mtd}" - || return 1
++				# G7615AV5 / ZX279133 NAND specifics:
++				#  - cleanmarkers live inside the data area, so `flash_erase -j`
++				#    shifts the payload and the written kernel reads back as garbage;
++				#  - busybox nandwrite needs -p, the kernel FIT is not page aligned
++				#    and a short read used to be dropped silently.
++				# Write from a real file, read it back and compare the hash, and
++				# retry a few times; abort loudly instead of leaving an empty kernel.
++				local kfit="/tmp/nand-kernel-$$.fit"
++				$cmd < "$tar_file" | tar xOf - "$board_dir/kernel" > "$kfit" || return 1
++				local klen="$(wc -c < "$kfit")"
++				local ksha="$(sha256sum "$kfit" | cut -d" " -f1)"
++				local ktry=0 kver=0
++				while [ "$ktry" -lt 3 ]; do
++					ktry=$((ktry + 1))
++					flash_erase "/dev/mtd${kernel_mtd}" 0 0 || continue
++					nandwrite -p "/dev/mtd${kernel_mtd}" "$kfit" || continue
++					sync
++					if [ "$(head -c "$klen" "/dev/mtd${kernel_mtd}" | sha256sum | cut -d" " -f1)" = "$ksha" ]; then
++						kver=1
++						break
++					fi
++				done
++				rm -f "$kfit"
++				if [ "$kver" = 0 ]; then
++					echo "kernel: write to mtd${kernel_mtd} failed readback verification" >&2
++					return 1
++				fi
+ 			else
+ 				$cmd < "$tar_file" | tar xOf - "$board_dir/kernel" | \
+ 					mtd write - "$CI_KERNPART" || return 1
