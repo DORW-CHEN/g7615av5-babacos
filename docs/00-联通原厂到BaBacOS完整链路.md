@@ -51,6 +51,33 @@ mtdparts=spi-nand0:256m@0x0(whole flash),3m@0x0(u-boot),2m@0x300000(others),
 
 ---
 
+## 二·五、同期另一台：G7615V5（联通版）——判定不可刷
+
+2026-12-25 同一天还有一份**只读采集**记录（`G7615V5-ZWRT刷机评估与备份清单.md`，16:18 生成），对象是**另一台**联通机器：
+
+| 项 | 实测值 |
+| :--- | :--- |
+| 主机名 / 板型 | `G7615V5`（不是 `G7615AV5`） |
+| 软件版本 | `V3.0.5P1N26`（`/proc/csp/softVersion`） |
+| BOOT 版本 | `V3.0.5P1N13`（`/proc/csp/bootVersion`） |
+| 内核 | `5.4.196 #6 SMP aarch64`（2024-07-27 构建） |
+| 设备树 compatible | `zte,133` |
+| 硬件版本 | `V2.0` |
+| CSP 平台 | `CSP_VERSION V3.0.02U01T02` |
+| 上行模式 | `XGPON`，`WANTYPE=36` |
+| SN / GPONSN / MAC1 | 已脱敏（备份中含原文，不入库） |
+| 分区 | 14 项：`mtd6 preplugin`、`mtd9 framework`、`mtd10 framework1`、`mtd12 rootfs1`、`mtd13 rootfs2` |
+
+**结论：不能套用本仓库流程。** 三条硬差异：
+
+1. 板型标识是 `G7615V5`，本仓库与 ZWRT 仓库支持的 `G7615AV5`（`vid=104`）不一致；
+2. `mtd9/mtd10` 是 `framework/framework1`，而 AV5 是 `osgi1/osgi2`；V5 还多出 `rootfs1/rootfs2`（mtd12/13）；
+3. `mtd6` 同样是 `preplugin`，但**模式 [1]/[2] 会在校验之前先往 `mtd6` 写 BootWeb**，那一写就毁掉原厂插件分区 —— 所以"反正脚本会拦住"这个心态在模式 1/2 上是错的。
+
+这台机器当时只做了只读评估，**没有写入任何数据**。本文后续所有内容（阶段 B 起）都只针对 `G7615AV5`。
+
+---
+
 ## 三、阶段 B：整机备份（唯一可回原厂的依据）
 
 目录：`chats\2026-12-25\new-chat\G7615AV5-整机备份\`
@@ -252,7 +279,7 @@ sysupgrade -n /tmp/fw.bin                   # 跨发行版，必须 -n，不保�
 | :--- | :--- | :--- |
 | 联通原厂 | `mtd0_whole_flash.bin`（整片 256 MiB）+ 原厂 env | `G7615AV5-整机备份\`；`rollback_prepare.py all/env/kernel1/kernel2/ubiarea` 按需切块 |
 | ZWRT | `zwrt-…-sysupgrade.bin` + initramfs | `zwrt-work\ZWRT-G7615AV5-main\firmware\` |
-| FerroOS 6.0.3（v8 之前） | 仓库 `firmware/v8/` 之前的镜像未归档 | 仅存在于 Issue 之前的本地目录 `v5/v6/v7-*` |
+| FerroOS 6.0.3（v8 之前） | `firmware/v5`、`firmware/v6`、`firmware/v7` 的 sysupgrade bin | 已归档（只归档 bin + manifest，`initramfs.itb` 未归档，救砖用 v8 那份）。三版都**不带 v13 补丁**，只能 initramfs 整刷，禁止运行态 `sysupgrade` |
 | BaBacOS v8 | `firmware/v8/…sysupgrade.bin` + initramfs | 仓库 `firmware/v8/`、Release `v8-BaBacOS-6.0.3` |
 | BaBacOS v13 | `firmware/v13/…sysupgrade.bin` | 仓库 `firmware/v13/`、Release `v13-BaBacOS-6.0.3` |
 
@@ -276,6 +303,38 @@ sysupgrade -n /tmp/fw.bin                   # 跨发行版，必须 -n，不保�
 10. 修 FTTR 下行（native 1.244G profile 三条默认路径）、改名 `/babacos/`。
 11. 从 initramfs 整刷 v8（`flash-g7615av5.sh`），按 `docs/01` 五条验收。
 12. 之后一律走 v13：`curl` + `sysupgrade -v`，无需串口/ TFTP。
+
+---
+
+## 十·五、原厂 Web 超管侧：需要记录什么（本次未采集）
+
+**先说清楚现状，别把这一段当资料用**：
+
+- 本次原厂阶段**没有采集**原厂 Web 超管界面的截图、账号、菜单结构；
+- `mtd5_usercfg.bin`（8 MiB）里确实存着原厂配置，但它是二进制/压缩存放，用 `strings` 扫 `admin/loid/pppoe/vlan/ssid/ponmode` 等关键词**扫不到明文**，所以**无法从备份反推出超管账号与页面设置**；
+- 因此下表是**下次动手前要人工记录的清单**，不是"已知值"。谁再碰一台新的联通 G7615，建议先照着这张表填完再刷。
+
+### 1. 采集清单（刷机前逐项截图或抄录）
+
+| # | 项目 | 在哪看 | 为什么必须记 |
+| :--- | :--- | :--- | :--- |
+| 1 | Web 入口与超管账号**类型** | 浏览器打开 `http://192.168.1.1`，看登录框与页面路径 | 联通版超管账号与移动版不同，**不要照抄移动版的 `CMCCAdmin`**（ZWRT README 里给的是移动版账号）；账号密码请自己留存，不要写进仓库 |
+| 2 | 软件版本 / BOOT 版本 / 硬件版本 | 设备信息页，或 `cat /proc/csp/softVersion` / `bootVersion` / `hardVersion` | 判断板型与批次（本机 AV5 是 `V3.0.5P1N4` + BOOT `V3.0.5P1N2`） |
+| 3 | PON 认证参数 | 网络 → PON 设置 | SN / GPONSN / LOID / 认证密码 / PON 模式（XGPON 或 GPON）—— 刷机后必须手工重填才能注册 |
+| 4 | WAN / 宽带参数 | 网络 → WAN | 连接方式（PPPoE / DHCP / 静态）、宽带账号、MTU、**VLAN ID**（含 IPTV、管理 VLAN），这些运营商侧下发，丢了很难查 |
+| 5 | Wi-Fi 默认 | 无线设置 | SSID、密码、频宽、发射功率、是否开了 EasyMesh / FTTR 组网 |
+| 6 | FTTR 从猫 | FTTR / 组网页 | 从猫型号、配对状态、是否已 O5（刷机后要重新组网） |
+| 7 | 远程管理 | 管理 → TR-069 / ACS | ACS 地址与开关状态；刷机后这条链路消失，运营商侧可能看不到设备 |
+| 8 | 其它业务 | 各页面 | 端口映射、DDNS、NTP、防火墙开关、IPv6 开关 |
+| 9 | 分区与标识 | `cat /proc/mtd`、`setmac show` | 写入前唯一能证明"板型对得上"的证据；SN/MAC 脱敏后再入库 |
+
+### 2. 为什么这张表比"记住密码"更重要
+
+回滚到原厂靠的是**整片备份**（阶段 B），但备份只能把设备恢复到"能启动 + 参数还在"，**不能替你记住运营商给了什么 VLAN、什么 LOID**。一旦 `usercfg` 被覆盖、备份又不在手，重配宽带就会变成打电话给装维。
+
+### 3. 入库红线
+
+`parameter tags` / `usercfg` 里有 PON SN、MAC、密钥、宽带账号、Wi-Fi 密码。**这些只进本地备份，不进 GitHub**；文档里只写"在哪看、要看什么"，不写具体值。
 
 ---
 

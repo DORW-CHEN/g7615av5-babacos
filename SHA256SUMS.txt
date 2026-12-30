@@ -8,3 +8,15 @@ e986d4cb1bfc57519cb200c4784b20a3e8212df5fa7c0c6094375f0f5341606a  babacos-zte-zx
 
 # v13 · 同上 + 空间判断改为 projected < need（拔掉串口实测通过）
 95f8bbff35131bb7a77470bb190939a4d106f92f7e767dd69b1b86b686ec9d92  firmware/v13/babacos-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin
+
+# ── 历史中间版本（只归档 sysupgrade bin + manifest，initramfs 未归档）──
+# v5 · FTTR 下行 native 1.244G 打通（从猫首次 O5）；运行态 sysupgrade 必砖，仅作回滚/比对用
+6e2f555eff5ee53236cad0ea2415175c6d0fd0ccbbfeb067c25da05f6757e34a  firmware/v5/babacos-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin
+e986d4cb1bfc57519cb200c4784b20a3e8212df5fa7c0c6094375f0f5341606a  firmware/v5/babacos-zte-zx279133-zte_g7615av5.manifest
+
+# v6 · 品牌改名 + Web 入口 /ferro/ → /babacos/ 落地版（第一次刷挂发生在这一版之后的 sysupgrade）
+8440cb204338abe486155c0afa84ed03c7311eeb1d87148892dca3402ca36efa  firmware/v6/babacos-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin
+
+# v7 · nand.sh 修复（去 -j、补 -p、回读校验）+ 第二次刷挂的版本
+b6bb84115e03d43ad7b3a63a5de0615a97a03340f227c653db256dd5c419e589  firmware/v7/babacos-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin
+e986d4cb1bfc57519cb200c4784b20a3e8212df5fa7c0c6094375f0f5341606a  firmware/v7/babacos-zte-zx279133-zte_g7615av5.manifest

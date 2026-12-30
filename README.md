@@ -52,6 +52,9 @@ patches/
   upgrade-nand-kernel-write.patch   nand.sh：去掉 flash_erase -j、nandwrite 加 -p、写后回读校验+重试
   94-g7615av5-defaults              板级 uci-defaults：首启自动开双频 WiFi + FTTR 主单元
   800-mfd-zx279201-native-gpon-us.patch  驱动：mini-OLT SerDes 1.244G native（48 寄存器 profile）
+firmware/v5/                  历史版：FTTR 下行 native 1.244G 打通（从猫首次 O5）
+firmware/v6/                  历史版：品牌 BaBacOS + Web 入口 /babacos/ 落地
+firmware/v7/                  历史版：nand.sh 修复（去 -j、补 -p、回读校验）
 firmware/v8/                  ★ 本次实测固件（sysupgrade bin / initramfs itb / manifest / SHA256SUMS）
 firmware/v12/                 无 TTL 版（补丁已固化进 rootfs，1M 块，168 LEB）
 firmware/v13/                 ★ 最新无 TTL 版（空间判断改为 projected < need，拔掉串口实测通过）
@@ -71,6 +74,22 @@ sysupgrade -v /tmp/v13.bin
 
 要点（详见 `docs/11`）：kernel 走 `flash_erase`+`nandwrite -p`+回读 sha256；rootfs 只摘 ubiblock 后原地换卷，`rootfs_data`(overlay) 不动；
 升级前先算 `avail + 旧 rootfs 占用 LEB` 是否够放新 root，不够就安全中止而不是先删卷。
+
+## 历史中间版本（v5 / v6 / v7）：只作证据，不要直接刷
+
+`firmware/v5` `v6` `v7` 是归档的历史产物，**都带已知缺陷**：
+
+- v5（`6e2f555e…`，31,590,673 B）：FTTR 下行刚打通，验证"从猫能到 O5"用；
+- v6（`8440cb20…`，31,631,633 B）：品牌与 `/babacos/` 落地版 —— **第一次刷挂就发生在这一版之后的运行态 `sysupgrade`**；
+- v7（`b6bb8411…`，31,703,313 B）：`nand.sh` 已修（去 `-j`、补 `-p`、回读校验），但**第二次刷挂仍发生**（`mtd write -` 写坏 kernel + `rootfs_data` 删不掉导致卷建不回来）。
+
+三者的 rootfs 里都**没有** v13 那套 `zte_g7615av5_do_upgrade` 补丁，所以：
+
+- ❌ 绝对不要在运行系统里 `sysupgrade` 它们（本板必砖，见 `docs/04`）；
+- ✅ 只能在 initramfs 里用 `scripts/flash-g7615av5.sh` 整段重写；
+- 三个版本的 `initramfs.itb` **未归档**，救砖需要 initramfs 时直接用 `firmware/v8/` 里那份（与版本无关，只负责进 RAM 系统）。
+
+刷机请一律用 `firmware/v13`（见下节）。
 
 ## 快速开始（下次刷机，4 步）
 
