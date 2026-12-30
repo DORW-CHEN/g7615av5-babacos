@@ -2,3 +2,6 @@
 f471846a83f85ef68525edd88a48f30ee15c33f5eb22a39bb38c1e0a4ba227cd  babacos-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin
 e986d4cb1bfc57519cb200c4784b20a3e8212df5fa7c0c6094375f0f5341606a  babacos-zte-zx279133-zte_g7615av5.manifest
 004fc369c7eb3db257f5a2608b8ce337a1748dbcfd4a8968256c36a0a1fd965a  flash-g7615av5.sh
+
+# v12 · 无 TTL sysupgrade（补丁固化进 rootfs，块大小 1M）
+0565a9e59e6e0df1a347560a8464d8701cd661d69a3bc51948fd80b6226245bf  firmware/v12/babacos-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin

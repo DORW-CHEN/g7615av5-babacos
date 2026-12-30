@@ -35,6 +35,7 @@ docs/
   08-串口与TFTP环境搭建.md    COM3/网口/TFTP/HTTP/setsid/u-boot 1 秒窗口
   09-备份与救砖.md            分区表、备份命令、三级救援
   10-排障速查表.md            现象 → 含义 → 处理，全部来自真机日志
+  11-无TTL-sysupgrade升级.md  ★ 彻底去掉 TTL：platform.sh 补丁 + 空间预检 + 1M 块重压，一条 sysupgrade 刷完
 scripts/
   flash-g7615av5.sh           ★ initramfs 内一键刷机脚本（校验 → 写 kernel → 重建 UBI → 回读比对）
   backup-g7615av5.sh          刷机前备份 mtd0..mtd5（可选 ubi），带 sha256 与大小核对
@@ -42,13 +43,30 @@ scripts/
   pc/ub_cmd.ps1               串口注入单条命令并抓回显
   pc/ttl_capture.ps1          串口被动抓取（可注入命令）
   pc/tftpd.py                 PC 侧 TFTP 服务
+  pc/range_server.py          PC 侧 HTTP（支持 Range，避免 31MB 镜像截断）
+  pc/platform.sh.patched      ★ 打好 zte,g7615av5 分支的 /lib/upgrade/platform.sh（无 TTL 升级核心）
 patches/
   upgrade-nand-kernel-write.patch   nand.sh：去掉 flash_erase -j、nandwrite 加 -p、写后回读校验+重试
   94-g7615av5-defaults              板级 uci-defaults：首启自动开双频 WiFi + FTTR 主单元
   800-mfd-zx279201-native-gpon-us.patch  驱动：mini-OLT SerDes 1.244G native（48 寄存器 profile）
 firmware/v8/                  ★ 本次实测固件（sysupgrade bin / initramfs itb / manifest / SHA256SUMS）
+firmware/v12/                 ★ 无 TTL 版（补丁已固化进 rootfs，1M 块，168 LEB）
 SHA256SUMS.txt                本次实测固件产物的校验值
 ```
+
+## 无 TTL 重刷（v12，只需网线）
+
+已有的 BaBacOS 设备升级，不再需要串口 / TFTP：
+
+```sh
+# PC：python scripts\pc\range_server.py
+curl -sS -C - -m 150 -o /tmp/v12.bin http://<PC-IP>:8080/v12.bin
+sha256sum /tmp/v12.bin     # 0565a9e59e6e0df1a347560a8464d8701cd661d69a3bc51948fd80b6226245bf
+sysupgrade -v /tmp/v12.bin
+```
+
+要点（详见 `docs/11`）：kernel 走 `flash_erase`+`nandwrite -p`+回读 sha256；rootfs 只摘 ubiblock 后原地换卷，`rootfs_data`(overlay) 不动；
+升级前先算 `avail + 旧 rootfs 占用 LEB` 是否够放新 root，不够就安全中止而不是先删卷。
 
 ## 快速开始（下次刷机，4 步）
 
