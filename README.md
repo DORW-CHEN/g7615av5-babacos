@@ -50,7 +50,8 @@ patches/
   94-g7615av5-defaults              板级 uci-defaults：首启自动开双频 WiFi + FTTR 主单元
   800-mfd-zx279201-native-gpon-us.patch  驱动：mini-OLT SerDes 1.244G native（48 寄存器 profile）
 firmware/v8/                  ★ 本次实测固件（sysupgrade bin / initramfs itb / manifest / SHA256SUMS）
-firmware/v12/                 ★ 无 TTL 版（补丁已固化进 rootfs，1M 块，168 LEB）
+firmware/v12/                 无 TTL 版（补丁已固化进 rootfs，1M 块，168 LEB）
+firmware/v13/                 ★ 最新无 TTL 版（空间判断改为 projected < need，拔掉串口实测通过）
 SHA256SUMS.txt                本次实测固件产物的校验值
 ```
 
@@ -60,9 +61,9 @@ SHA256SUMS.txt                本次实测固件产物的校验值
 
 ```sh
 # PC：python scripts\pc\range_server.py
-curl -sS -C - -m 150 -o /tmp/v12.bin http://<PC-IP>:8080/v12.bin
-sha256sum /tmp/v12.bin     # 0565a9e59e6e0df1a347560a8464d8701cd661d69a3bc51948fd80b6226245bf
-sysupgrade -v /tmp/v12.bin
+curl -sS -C - -m 150 -o /tmp/v13.bin http://<PC-IP>:8080/v13.bin
+sha256sum /tmp/v13.bin     # 95f8bbff35131bb7a77470bb190939a4d106f92f7e767dd69b1b86b686ec9d92
+sysupgrade -v /tmp/v13.bin
 ```
 
 要点（详见 `docs/11`）：kernel 走 `flash_erase`+`nandwrite -p`+回读 sha256；rootfs 只摘 ubiblock 后原地换卷，`rootfs_data`(overlay) 不动；

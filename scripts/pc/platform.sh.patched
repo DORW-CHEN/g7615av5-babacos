@@ -978,8 +978,8 @@ zte_g7615av5_do_upgrade() {
 	projected=$(( avail + oldleb ))
 	v "g7615av5: root $rlen bytes = $need LEB, free $avail LEB, old rootfs $oldleb LEB"
 
-	if [ "$projected" -lt $(( need + 1 )) ]; then
-		delta=$(( need + 1 - projected ))
+	if [ "$projected" -lt "$need" ]; then
+		delta=$(( need - projected ))
 		dleb="$(cat "/sys/class/ubi/${datavol##*/}/reserved_ebs" 2>/dev/null)"
 		[ -n "$dleb" ] || dleb=0
 		if [ -z "$datavol" ] || [ "$dleb" -lt $(( delta + 16 )) ]; then

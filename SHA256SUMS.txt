@@ -5,3 +5,6 @@ e986d4cb1bfc57519cb200c4784b20a3e8212df5fa7c0c6094375f0f5341606a  babacos-zte-zx
 
 # v12 · 无 TTL sysupgrade（补丁固化进 rootfs，块大小 1M）
 0565a9e59e6e0df1a347560a8464d8701cd661d69a3bc51948fd80b6226245bf  firmware/v12/babacos-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin
+
+# v13 · 同上 + 空间判断改为 projected < need（拔掉串口实测通过）
+95f8bbff35131bb7a77470bb190939a4d106f92f7e767dd69b1b86b686ec9d92  firmware/v13/babacos-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin

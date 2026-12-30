@@ -1,12 +1,14 @@
-# 11 · 彻底去掉 TTL：sysupgrade 一条命令重刷（v12）
+# 11 · 彻底去掉 TTL：sysupgrade 一条命令重刷（v13）
 
-本篇记录「刷机全程只插网线，不用串口」的实现方式、踩过的三个坑，以及已在实机验证的一次过流程。
+本篇记录「刷机全程只插网线，不用串口」的实现方式、踩过的坑，以及已在实机验证的一次过流程。
 
 - 适用：中兴 G7615AV5（ZX279133，板型 `zte,zte_g7615av5`），已运行 BaBacOS
 - 结论：`sysupgrade -v <镜像>` 即可完成 kernel + rootfs 更新，**overlay（配置、密码）不丢**，重启后自动进新系统
-- 已验证镜像：`firmware/v12/babacos-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin`
-  - SHA256 `0565a9e59e6e0df1a347560a8464d8701cd661d69a3bc51948fd80b6226245bf`
-  - 大小 31,047,680 B；kernel 9,719,124 B，root(squashfs) 21,319,680 B
+- 已验证镜像：`firmware/v13/babacos-zte-zx279133-zte_g7615av5-squashfs-sysupgrade.bin`
+  - SHA256 `95f8bbff35131bb7a77470bb190939a4d106f92f7e767dd69b1b86b686ec9d92`
+  - 大小 31,047,680 B；kernel 9,719,124 B，root(squashfs) 21,319,680 B（168 LEB）
+
+> **拔掉串口实测**：把 CH340（COM3）从光猫上拔下、系统中已无该串口设备后，仅用网线（SSH 上传 + `sysupgrade`）完成整次刷机，88 秒后设备自己回到 SSH/HTTP 正常状态，无需任何按键或串口干预。
 
 ## 1. 为什么原厂 sysupgrade 会刷挂
 
@@ -52,7 +54,7 @@ BaBacOS 自带的 `/lib/upgrade/platform.sh` 对 `zte,zx279133-*` 走的是 `nan
 
 | 问题 | 修正 |
 | --- | --- |
-| 不先算空间就删卷 | 先算 `projected = avail + 旧 rootfs 占用 LEB`，只有 `projected < need + 1` 才考虑腾空间 |
+| 不先算空间就删卷 | 先算 `projected = avail + 旧 rootfs 占用 LEB`，只有 `projected < need` 才考虑腾空间（同尺寸重刷时 `projected == need`，直接放行，不再误判） |
 | stage2 里没有 `ubinfo` | 几何信息全部改读 `/sys/class/ubi/ubi0/eraseblock_size`、`avail_eraseblocks`、`/sys/class/ubi/ubi0_1/reserved_ebs`（`stage2` 的 ramfs 白名单确实不含 `ubinfo`，含 `ubirsvol`） |
 | 想靠 `ubirsvol` 缩 overlay | 对**已有数据**的 ubifs 卷，内核拒绝缩小（`cannot shrink rootfs_data`），只允许增大 → 不能指望这条路，必须让镜像本身装得下 |
 | 创建失败没有兜底 | 失败时尝试用原尺寸重建卷，并打印 `rootfs untouched` 之类的明确信息，不再留下空 NAND |
@@ -74,7 +76,7 @@ chmod 755 rootfs/lib/upgrade/platform.sh
 mksquashfs rootfs root.new -comp xz -b 1048576 -no-xattrs -noappend -all-root
 
 # 4) 重新打 tar（保持 sysupgrade-zte_g7615av5/{kernel,root,CONTROL} 结构）
-tar -cf v12.bin sysupgrade-zte_g7615av5
+tar -cf v13.bin sysupgrade-zte_g7615av5
 ```
 
 实测各块大小对应体积：
@@ -101,11 +103,11 @@ python scripts\pc\range_server.py
 
 ```sh
 # 1) 拉镜像并校验
-curl -sS -C - -m 150 -o /tmp/v12.bin http://<PC 的 IP>:8080/v12.bin
-sha256sum /tmp/v12.bin        # 必须与发布页一致
+curl -sS -C - -m 150 -o /tmp/v13.bin http://<PC 的 IP>:8080/v13.bin
+sha256sum /tmp/v13.bin        # 95f8bbff35131bb7a77470bb190939a4d106f92f7e767dd69b1b86b686ec9d92
 
 # 2) 一条命令刷机
-sysupgrade -v /tmp/v12.bin
+sysupgrade -v /tmp/v13.bin
 ```
 
 串口里应看到（不需要任何按键干预）：
@@ -130,7 +132,7 @@ g7615av5: Upgrade completed
 | `head -c 9719124 /dev/mtd6 \| sha256sum` | `3a28d543025eedd5e6bcc49971974a448a1d172960f4903bac77074d9bb407ab` |
 | `ubinfo -a \| grep -E 'Name\|State'` | rootfs / rootfs_data 都是 `OK` |
 | `df -h /overlay` | 仍是 ~167 MB 可用 |
-| `grep -c projected /rom/lib/upgrade/platform.sh` | ≥ 1，说明补丁已经固化在新 rootfs 里 |
+| `grep -c 'projected" -lt "$need' /rom/lib/upgrade/platform.sh` | ≥ 1，说明补丁已经固化在新 rootfs 里 |
 | `cat /etc/openwrt_release` | `BaBacOS 25.12.6 r0-ac4beb8` |
 
 ## 7. 变砖兜底（只在真刷挂时用）
