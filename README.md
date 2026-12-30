@@ -5,10 +5,14 @@
 
 > **起点在哪**：这台机器的原始系统是**联通定制原厂固件 `V3.0.5P1N4`**（U-Boot `V3.0.5P1N2`），中间先换成 **ZWRT**、再换成自编 **FerroOS 6.0.3**，才到 BaBacOS。原厂 → ZWRT → FerroOS → BaBacOS → v13 的完整链路、命令、时间戳与回滚素材见 `docs/00-联通原厂到BaBacOS完整链路.md`。
 
-> 结论先行：这台机器的坑**全在写入侧**，跟镜像内容无关。两个必踩的坑：
-> ① `flash_erase -j` 会写坏 kernel 分区（cleanmarker 落数据区）；
-> ② 运行系统内 `sysupgrade` 必砖（先删 rootfs 卷，`rootfs_data` 删不掉，新卷建不出来）。
-> 正确姿势只有一个：**进 initramfs，用 `scripts/flash-g7615av5.sh` 整段重写**。
+> 结论先行（2026-12-26 更新到 v14）：这台机器的坑**全在写入侧**，跟镜像内容无关。
+>
+> - ① `flash_erase -j` 会写坏 kernel 分区（cleanmarker 落数据区）—— 已进源码修掉。
+> - ② 运行系统内 `sysupgrade` 曾经必砖：因为补丁先 `ubirmvol` 删 rootfs 再 `ubimkvol` 建卷，空间只差 2 LEB 就会建出空卷 → 内核 `VFS: Unable to mount root fs` panic。**v14 起改为 `ubiupdatevol` 就地原子更新，不删卷，这条路已经走通**（见 `docs/12`）。
+>
+> 现在的固定姿势（只用网线，全程不接 TTL）：
+> - 设备已在跑 BaBacOS：`sysupgrade -n`（全新装，`ubiformat` 整盘重建）或 `sysupgrade -v`（保留配置，原地原子更新），两选一，一条命令；
+> - 设备还在原厂 / ZWRT：走 initramfs + `scripts/flash-g7615av5.sh` 落地一次，之后就能一直用 sysupgrade。
 
 ---
 
@@ -39,6 +43,7 @@ docs/
   09-备份与救砖.md            分区表、备份命令、三级救援
   10-排障速查表.md            现象 → 含义 → 处理，全部来自真机日志
   11-无TTL-sysupgrade升级.md  ★ 彻底去掉 TTL：platform.sh 补丁 + 空间预检 + 1M 块重压，一条 sysupgrade 刷完
+  12-v14-就地原子更新.md      ★ 现行口径：v13 刷死的取证与根因、v14 的 ubiupdatevol 原地更新 / ubiformat 重建两条路径、救机实操
 scripts/
   flash-g7615av5.sh           ★ initramfs 内一键刷机脚本（校验 → 写 kernel → 重建 UBI → 回读比对）
   backup-g7615av5.sh          刷机前备份 mtd0..mtd5（可选 ubi），带 sha256 与大小核对
@@ -57,23 +62,35 @@ firmware/v6/                  历史版：品牌 BaBacOS + Web 入口 /babacos/ 
 firmware/v7/                  历史版：nand.sh 修复（去 -j、补 -p、回读校验）
 firmware/v8/                  ★ 本次实测固件（sysupgrade bin / initramfs itb / manifest / SHA256SUMS）
 firmware/v12/                 无 TTL 版（补丁已固化进 rootfs，1M 块，168 LEB）
-firmware/v13/                 ★ 最新无 TTL 版（空间判断改为 projected < need，拔掉串口实测通过）
+firmware/v13/                 历史版：空间判断改为 projected < need（同尺寸重刷仍会刷死，见 docs/12）
+firmware/v14/                 ★ 现行推荐：rootfs 走 ubiupdatevol 原地原子更新，全新装走 ubiformat；两条路径均实机通过
 SHA256SUMS.txt                本次实测固件产物的校验值
 ```
 
-## 无 TTL 重刷（v12，只需网线）
+## 无 TTL 重刷（v14，只需网线）
 
-已有的 BaBacOS 设备升级，不再需要串口 / TFTP：
+设备已在跑 BaBacOS 时，全程不接串口、不开 TFTP：
 
 ```sh
-# PC：python scripts\pc\range_server.py
-curl -sS -C - -m 150 -o /tmp/v13.bin http://<PC-IP>:8080/v13.bin
-sha256sum /tmp/v13.bin     # 95f8bbff35131bb7a77470bb190939a4d106f92f7e767dd69b1b86b686ec9d92
-sysupgrade -v /tmp/v13.bin
+# PC 侧起一个支持 Range 的静态服务
+python scripts\pc\range_server.py
+
+# 设备侧（SSH）
+wget -O /tmp/v14.bin http://<PC-IP>:8080/v14.bin
+sha256sum /tmp/v14.bin     # 87a0c646342daf795a86120f7ba14c858de1fb619c3dc115faff85c61b81e590
+
+sysupgrade -n /tmp/v14.bin   # 全新装：ubidetach → ubiformat 整盘重建 → 建卷 → 写 root → 最后写 kernel
+sysupgrade -v /tmp/v14.bin   # 保留配置：ubiupdatevol 原地原子更新 rootfs，rootfs_data 一个 LEB 都不动
 ```
 
-要点（详见 `docs/11`）：kernel 走 `flash_erase`+`nandwrite -p`+回读 sha256；rootfs 只摘 ubiblock 后原地换卷，`rootfs_data`(overlay) 不动；
-升级前先算 `avail + 旧 rootfs 占用 LEB` 是否够放新 root，不够就安全中止而不是先删卷。
+v14 的写入契约（详见 `docs/12`）：
+
+- **顺序**：先 rootfs（校验 `hsqs` 头 + 卷状态），成功后才写 kernel（`flash_erase` 不带 `-j`、`nandwrite -p`、全量 sha256 回读，最多 3 次）。rootfs 失败时整机维持原样，不会出现「新内核 + 旧 rootfs」起不来。
+- **不删卷**：保留配置路径只用 `ubiupdatevol`，UBI 卷更新是原子的，中途掉电保留旧卷。**新 root 的 LEB 数超过现有 rootfs 卷时明确中止**，旧系统照常运行。
+- **不做 `ubirsvol` 缩卷**：那是 UBIFS `bad LEB count` 的直接来源（overlay 挂不上、退化成 tmpfs）。
+- **overlay 只由整盘重建产生**：`ubiformat` 之后建空 `rootfs_data`，首启 `fstools` 自动格式化，不继承历史状态。
+
+> 大文件传输建议用设备侧 `wget` 而不是 `scp`：31 MB 镜像走 `scp` 曾出现 `Broken pipe` 并把 PHY 链路带崩（重启才恢复），`wget` 没出过问题。
 
 ## 历史中间版本（v5 / v6 / v7）：只作证据，不要直接刷
 
@@ -89,7 +106,7 @@ sysupgrade -v /tmp/v13.bin
 - ✅ 只能在 initramfs 里用 `scripts/flash-g7615av5.sh` 整段重写；
 - 三个版本的 `initramfs.itb` **未归档**，救砖需要 initramfs 时直接用 `firmware/v8/` 里那份（与版本无关，只负责进 RAM 系统）。
 
-刷机请一律用 `firmware/v13`（见下节）。
+刷机请一律用 `firmware/v14`（见下节）。
 
 ## 快速开始（下次刷机，4 步）
 
@@ -108,7 +125,16 @@ sysupgrade -v /tmp/v13.bin
    脚本会做 board / FIT magic / UBI 容量校验，写 kernel 后**整段回读 sha256 比对**（失败重试 3 次），再重建 UBI，最后打印 `DONE`。
 4. 断电重启，按 `docs/01` 第五节 5 条验收。
 
-> 千万不要在跑起来的系统里 `sysupgrade`：本板必炸（见 `docs/04`）。
+> 运行中的 BaBacOS（v12 及以后）**可以**直接 `sysupgrade`，前提是镜像里带的是 v14 那套 `zte_g7615av5_do_upgrade`。v8/v7/v6/v5 里带的是旧补丁，在运行态 `sysupgrade` 它们仍然必砖。
+
+## v14 实测结果（2026-12-26，同一台机器连续两次，全程不接 TTL）
+
+| 场景 | 命令 | 结果 |
+|---|---|---|
+| 全新安装 | `sysupgrade -n /tmp/v14.bin` | 起来；`/dev/ubi0_1 on /overlay type ubifs`（167.9M，可用 163.1M）；rootfs 168 LEB + rootfs_data 1518 LEB，avail 4 |
+| 保留配置（同尺寸重刷，正是 v13 刷死的那个操作） | `sysupgrade -v /tmp/v14.bin` | 起来；overlay 仍挂 `/dev/ubi0_1`；rootfs 仍 168 LEB（卷从未被删）；启动日志 `ubiblock0_0: created from ubi0:0(rootfs)` → `VFS: Pivoted into new rootfs` → `UBIFS (ubi0:1): mounted` |
+
+两次都约 60 秒回到 SSH/HTTP，`/babacos/` 200，`/rom/lib/upgrade/platform.sh` 命中 v14 两处标记。
 
 ## 本次实测结果（v8，干净刷 + 断上电首启，零手工配置）
 

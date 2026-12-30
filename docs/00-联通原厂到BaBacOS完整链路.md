@@ -344,3 +344,49 @@ sysupgrade -n /tmp/fw.bin                   # 跨发行版，必须 -n，不保�
 - **来自源码判断并被实测证实**：模式 [3] 不看 `mtd6`；联通 `U-Boot V3.0.5P1N2` 支持 `mtd read` + `bootm #config-1`。
 - **未实测、仅有推理**：改装 `mtdparts` 后**回落 `zxboot` 能否正常起原厂**（本次没走到这一步，因为一次就进了 ZWRT）。真要走回滚，请以阶段 B 的整片备份为唯一依据。
 - **未记录**：原厂 PON 侧的具体业务参数（宽带账号、SN 原文）未归档到仓库，只存在备份的 `parameter tags` / `usercfg` 里。
+
+---
+
+## 十二、2026-12-26 补记：整链重跑一遍 + v13 刷死 + v14 修好
+
+本节是上面十节的续实测，细节见 `docs/12-v14-就地原子更新.md`。
+
+### 1. 回联通原厂（验收通过）
+
+- 设备 `u-boot` 本体全程未被改：`head -c 2621440 /dev/mtd0` 的 sha256 与原始 2,621,440 B 镜像一致（`99227a9c…4b0`）。ZWRT 当年只写了 `0x280000` 起的 128 KiB env。
+- 回写三处：`mtd6`（kernel1 前 16 MiB）、`mtd7`（217 MiB framework/framework1/plugin_data）、`mtd0` 里的 128 KiB env。前三类参数分区**不能在 Linux 侧写**，原因见下条。
+- **取证结论：`/sys/class/mtd/mtdN/flags` 里 mtd0–mtd5 = `0x0`（无 `MTD_WRITEABLE`），mtd6/mtd7 = `0x400`。** 所以 `flash_erase /dev/mtd2` 之类必然 `Permission denied (error 13)`。要写这些分区只能在 **u-boot** 里用 `mtd erase/write spi-nand0 <off> <size>`。
+- 恢复后原厂起来：`softVersion V3.0.5P1N4`、`bootVersion V3.0.5P1N2`、`hardVersion V2.0`，cmdline `root=/dev/mtdblock13 ro rootfstype=jffs2 vid=104`，15 项原厂分区齐全。
+
+### 2. 原厂 → ZWRT（模式 [3] 再跑一次，88 秒上线）
+
+- `flash_g7615av5.py --legacy-initramfs` 的 stage1 正常：写 `/dev/mtd7 @0x0`（18,192,384 B）+ `/dev/mtd1 @0x280000`（131,072 B）后重启。
+- 脚本在「等 SSH」阶段会拿错 bind-ip（自动切到 `192.168.1.22`）而超时；实际设备已在 initramfs 且 SSH 可达（root 空密码 none auth）。**用 `--stage2-only`，或手工接管 stage2**：
+  ```
+  scp zwrt_fw.bin → /tmp/
+  ubidetach -m 7; ubiformat /dev/mtd7 -y; sysupgrade -n /tmp/zwrt_fw.bin
+  ```
+- 上线：`ZWRT 25.12-SNAPSHOT r38569+1267-7e5ef9ddf2`，8 项分区、overlay 163.7M。
+
+### 3. ZWRT → BaBacOS v13（成功），再同尺寸重刷（v13 刷死）
+
+- 跨发行版必须 `sysupgrade -n`（清掉 ZWRT 的配置与密码，shadow 会变成 `root:::`）。
+- v13 起来一切正常；随后「同尺寸重刷」（`sysupgrade -v` 同一个 v13.bin）**让设备彻底起不来**：`ubiblock0_0` 只有 3968 KiB（= 32 LEB），`No filesystem could mount root` → `Kernel panic - not syncing: VFS`。
+- 根因：v5 口径的补丁先 `ubirmvol` 删 rootfs(32) 再 `ubimkvol -s 21319680`(168 LEB)。当时 `rootfs_data` 占 1524 LEB、空闲只有 134，删卷后可用 166 < 168 → `ubimkvol` 报 -28 → 兜底分支用了未初始化的 `dleb`、按 32 LEB 建了个空卷。**有卷、能挂 ubiblock、里面没有 squashfs。**
+
+### 4. 救机（TTL + initramfs，实测可用）
+
+- u-boot 网络：`ethact` 只有 `eth0`（`eth4` → `No ethernet found`）；PHY `0x0D` 是唯一能 link 的（100M）；设备重启后 PC 的 `192.168.1.197` 常掉成 `169.254.156.84`，此时用 `ipaddr 169.254.156.85 / serverip 169.254.156.84 / netmask 255.255.0.0` 反而最稳，TFTP 2 MiB/s。
+- RAM 系统里修卷三步（M1/M2/M3 全 0）+ `ubiupdatevol` 写回 root（21,319,680 B，回读 sha256 一致）→ reboot 恢复。
+- **副作用（已写进 v14 的设计约束）**：`ubirsvol` 缩卷会让 UBIFS superblock 里记的 LEB 数与实际不符 → `bad LEB count: 1524 in superblock, 1518 on UBI volume` → overlay 挂不上、退化 tmpfs。**所以 v14 彻底不做 shrink。**
+
+### 5. v14：把一次刷机做成确定性流程
+
+- rootfs 改 `ubiupdatevol` 就地原子更新（保留配置路径），或 `ubidetach + ubiformat` 整盘重建（全新装路径）；
+- kernel 最后写（启动开关），写前预检 magic / 长度，写后全量 sha256 回读 3 次重试；
+- 容量不够时**明确中止**而不是删卷兜底。
+- 实测：`sysupgrade -n` 与 `sysupgrade -v`（同尺寸重刷）两条都一次过，overlay 正常挂 `/dev/ubi0_1`、rootfs 仍 168 LEB、Web 200。
+
+### 6. 传输侧的坑
+
+31 MB 镜像用 `scp` 曾 `Broken pipe`（设备 /tmp 只落了 20 MB）并把链路带崩（ping/22/80 全断，重启才恢复）；改用设备侧 `wget` 从 PC 的 8080 拉取后稳定。以后统一 `wget`。
