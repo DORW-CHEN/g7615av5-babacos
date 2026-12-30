@@ -3,6 +3,8 @@
 中兴 **G7615AV5**（ZX279133 + ZX279201，FTTR 主光猫）上自编、自刷、自修 OpenWrt 系固件（品牌线 **BaBacOS**）的全过程记录：
 从上游源码合并、FTTR 下行光口（mini-OLT）打通、Web 入口 `/ferro/` → `/babacos/` 改名，到**连刷两次刷挂、两次从 initramfs 救回**，最后收敛出一套「一次刷机就成功」的固定流程。
 
+> **起点在哪**：这台机器的原始系统是**联通定制原厂固件 `V3.0.5P1N4`**（U-Boot `V3.0.5P1N2`），中间先换成 **ZWRT**、再换成自编 **FerroOS 6.0.3**，才到 BaBacOS。原厂 → ZWRT → FerroOS → BaBacOS → v13 的完整链路、命令、时间戳与回滚素材见 `docs/00-联通原厂到BaBacOS完整链路.md`。
+
 > 结论先行：这台机器的坑**全在写入侧**，跟镜像内容无关。两个必踩的坑：
 > ① `flash_erase -j` 会写坏 kernel 分区（cleanmarker 落数据区）；
 > ② 运行系统内 `sysupgrade` 必砖（先删 rootfs 卷，`rootfs_data` 删不掉，新卷建不出来）。
@@ -25,6 +27,7 @@
 
 ```
 docs/
+  00-联通原厂到BaBacOS完整链路.md ★ 全链路起点：联通原厂 V3.0.5P1N4 → ZWRT → FerroOS → BaBacOS → v13
   01-一次刷机成功手册.md      ★ 主文档：7 条失败模式、刷前自检、唯一刷机路径、验收、救砖
   02-FTTR下行修复记录.md      FTTR 下行光口（mini-OLT）从「永远不 O5」到两台从光猫在线的完整根因分析
   03-Web入口改名记录.md       /ferro/ → /babacos/ 的全链路改名（含 Rust apid 静态服务硬编码）
