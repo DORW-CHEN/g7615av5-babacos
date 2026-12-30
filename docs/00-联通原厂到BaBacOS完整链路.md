@@ -47,7 +47,7 @@ mtdparts=spi-nand0:256m@0x0(whole flash),3m@0x0(u-boot),2m@0x300000(others),
 
 1. **`mtd6` 在原厂叫 `preplugin`**（6 MiB @0x1100000，只读挂 `/usr/tmp`，联通插件区）；ZWRT 把它改名 `middle`，位置大小不变。
 2. **`rootfs1/rootfs2` 与 `kernel1/kernel2` 是同段物理地址的两个视图**（`0x1700000`、`0x4700000`），所以分区大小相加超过 256 MiB 属正常，不是备份出错。
-3. **活动系统在 `kernel1`（`/proc/cmdline` 里 `root=/dev/mtdblock12`）**，`mtd8`（kernel2）是空闲槽 —— 这正是模式 [3] 敢先写 `mtd8` 的原因。
+3. **活动系统在哪个槽不固定，必须现场读 `/proc/cmdline` 判定**：备份那次是 `root=/dev/mtdblock12`（活动在 kernel1，`mtd8`/kernel2 空闲）；2026-12-30 回原厂后重刷时读到的却是 `root=/dev/mtdblock13`（活动在 kernel2，空闲槽变成 `mtd7`/kernel1 @`0x1700000`）。同一个恢复包、同一台机器、两次开机落到不同槽是正常的（原厂 A/B 槽会随升级/回滚切换）。所以脚本按 cmdline 自动选空闲槽，**不要硬编码 `mtd8`**，写之前必须现场确认。
 
 ---
 
@@ -155,7 +155,7 @@ python scripts\flash_g7615av5.py --legacy-initramfs `
 模式 [3] 内部依次做 8 件事：
 
 1. 从 `mtd1_u-boot.bin` 读 BOOT 版本 → 读 `0x280000` 处 128 KiB 原厂 env → 校验 CRC32；
-2. 选槽：`root=/dev/mtdblock12` → 目标 `mtd8`（kernel2 @`0x4700000`，当前空闲）；
+2. 选槽：按 `/proc/cmdline` 取**非活动**的那一个 —— `root=/dev/mtdblock12` → 目标 `mtd8`（kernel2 @`0x4700000`）；`root=/dev/mtdblock13` → 目标 `mtd7`（kernel1 @`0x1700000`）。两种情况本机都实际跑过（前者 2026-12-25，后者 2026-12-30），不要写死 `mtd8`；
 3. **写 initramfs**：`mtd_flash write /dev/mtd8 0x0 /tmp/itb.bin`，遇坏块自动跳块（本机无坏块，偏移 0）；
 4. 回读 `mtd_debug read … 0x1159800` 比对 SHA-256；
 5. **改 env**：`mtd_flash write /dev/mtd1 0x280000 /tmp/env.bin`（只写一个 128 KiB 擦除块，**不碰 `0x0–0x280000` 的 U-Boot 本体**），再回读校验；
@@ -165,7 +165,7 @@ python scripts\flash_g7615av5.py --legacy-initramfs `
 
 两条高危命令的前置条件（缺一条都不要按）：
 
-- 写 `mtd8`：`/proc/mtd` 里 `mtd8 = 03000000 00020000 "kernel2"`；`/proc/cmdline` 仍是 `root=/dev/mtdblock12`；`/tmp/itb.bin` 哈希 = `bb13ba39…`；`mtd8` 前 4 个擦除块 `bad_blocks=0`。成功标志 `MTD_FLASH_OK:`。
+- 写目标槽（下表以 `mtd8`/kernel2 举例；若 `cmdline` 是 `root=/dev/mtdblock13`，这里全部换成 `mtd7`/kernel1 @`0x1700000`）：`/proc/mtd` 里目标名与地址对得上；`/proc/cmdline` 指向**另一个**槽；`/tmp/itb.bin` 哈希 = `bb13ba39…`；目标槽前 4 个擦除块 `bad_blocks=0`。成功标志 `MTD_FLASH_OK:`。
 - 写 env：上一步与回读校验都通过；`env.bin` 哈希 = `e5bcb969…`；原厂 env 备份在手且已另存；TTL 线已备；确认不断电。
 
 ### 4. 实测时间线（2026-12-25）
